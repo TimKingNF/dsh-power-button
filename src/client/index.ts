@@ -392,30 +392,6 @@ export function apply(ctx: ClientContext & ClientServices): void {
     localeSvc = undefined
   }, 'dsh-power-button: power flow cleanup')
 
-  // Self-contained layout fix: this plugin's footer button is full-width
-  // (width: calc(100% + 8px)), so it needs the sidebar's footer-actions
-  // container to wrap — one full-width occupant per row. The stock DSH css
-  // uses `display: flex` without `flex-wrap`, which squeezes a second
-  // full-width button (e.g. the suite-panel button) beside the first. Inject
-  // the wrap here so the plugin works on unmodified official DSH builds too.
-  // Scope the host-container workaround to the footerActions instance that
-  // contains this plugin. Sibling actions in that SAME container will also
-  // participate in wrapping; other footer containers are untouched. The id
-  // dedupes against a hot-reload pass whose dispose never ran. (The
-  // `[class$="_footerActions"]` selector is coupled to the host's CSS-module
-  // output — a stable host hook for this does not exist yet.)
-  ctx.effect(() => {
-    const STYLE_ID = 'dsh-power-button-style'
-    let styleEl = document.getElementById(STYLE_ID) as HTMLStyleElement | null
-    if (styleEl === null) {
-      styleEl = document.createElement('style')
-      styleEl.id = STYLE_ID
-      styleEl.textContent = '[class$="_footerActions"]:has(.dsh-power-button) { flex-wrap: wrap; }'
-      document.head.appendChild(styleEl)
-    }
-    return () => { styleEl.remove() }
-  }, 'dsh-power-button: footer wrap style')
-
   ctx.slots.inject('sidebar.footer.action', () =>
     ctx.slots.register({
       name: 'sidebar.footer.action',

@@ -2127,14 +2127,17 @@ export function connectionRejection(
   // the host's own fence.
   const connection = ctx?.get?.('connection') as
     | {
-      admit?: (request: { headers: unknown }) => unknown
-      requestRejection?: (request: { headers: unknown }) => unknown
+      admit?: (request: unknown) => unknown
+      requestRejection?: (request: unknown) => unknown
     }
     | undefined
 
   if (typeof connection?.admit === 'function') {
     try {
-      const admission: unknown = connection.admit({ headers: req.headers })
+      // Hand over the complete request: `admit` verifies the browser login
+      // through `connection.authentication`, and its providers also read
+      // carrier facts such as the socket to bind/retain a peer.
+      const admission: unknown = connection.admit(req)
       if (admission === null || typeof admission !== 'object') return { kind: 'failed' }
       const rejection = (admission as { rejection?: unknown }).rejection
       if (rejection === 401 || rejection === 403) return { kind: 'refused', status: rejection }
@@ -2151,7 +2154,7 @@ export function connectionRejection(
 
   if (typeof connection?.requestRejection !== 'function') return { kind: 'absent' }
   try {
-    const rejection: unknown = connection.requestRejection({ headers: req.headers })
+    const rejection: unknown = connection.requestRejection(req)
     if (rejection === 401 || rejection === 403) return { kind: 'refused', status: rejection }
     if (rejection === undefined) return { kind: 'admitted' }
     // Outside the documented `401 | 403 | undefined` answer: this build cannot
@@ -2310,6 +2313,20 @@ export function apply(ctx: any, config: Config) {
     return () => { if (typeof off === 'function') off() }
   }, 'dsh-power-button: restart notice delivery')
 
+  // `connection.admit()` reads `connection.authentication` through the context
+  // it was obtained from. Cordis turns that property read into a guard error
+  // (`cannot get property "connection.authentication" without inject`) when the
+  // caller never injected the registry, so call `admit` from a scope that did.
+  // The scope stays cold on hosts before `admit` existed: those keep using the
+  // legacy `requestRejection` path through `ctx` below.
+  let gateCtx: any
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['connection', 'connection.authentication'], (loginCtx: any) => {
+      gateCtx = loginCtx
+      return () => { if (gateCtx === loginCtx) gateCtx = undefined }
+    })
+  }
+
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: BASE,
@@ -2342,7 +2359,7 @@ export function apply(ctx: any, config: Config) {
         // runtime derives from an all-interface bind, and the operator declares
         // them in one place. `absent` means this host has no such service, and
         // this plugin's own fence is then the guard.
-        const hostFence = connectionRejection(ctx, req)
+        const hostFence = connectionRejection(gateCtx ?? ctx, req)
         if (hostFence.kind === 'failed') {
           // Fail closed. The check exists and could not answer, so the request is
           // refused rather than downgraded to origin checks that never

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   boundHostOf, connectionRejection, declaredTrustedHosts, explainPowerRequestTrust, isTrustedPowerRequest,
 } from '../src/index.ts'
@@ -336,6 +336,22 @@ describe('connectionRejection', () => {
   it('prefers admit() when a host publishes both', () => {
     const both = { get: () => ({ admit: () => ({ rejection: 401 }), requestRejection: () => undefined }) }
     expect(connectionRejection(both, { headers: {} })).toEqual({ kind: 'refused', status: 401 })
+  })
+
+  it('hands the complete request to admit() and requestRejection()', () => {
+    const full = {
+      headers: { host: '127.0.0.1:3080' },
+      method: 'POST',
+      url: '/api/dsh-power-button/restart',
+      socket: { remoteAddress: '127.0.0.1' },
+    }
+    const admit = vi.fn(() => ({ peer: { id: 'page' } }))
+    expect(connectionRejection({ get: () => ({ admit }) }, full)).toEqual({ kind: 'admitted' })
+    expect(admit).toHaveBeenCalledWith(full)
+
+    const requestRejection = vi.fn(() => undefined)
+    expect(connectionRejection({ get: () => ({ requestRejection }) }, full)).toEqual({ kind: 'admitted' })
+    expect(requestRejection).toHaveBeenCalledWith(full)
   })
 
   it('reads through ctx.get, not the property', () => {
