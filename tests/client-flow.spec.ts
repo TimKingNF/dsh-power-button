@@ -167,22 +167,50 @@ describe('power operation polling', () => {
     expect(fetch).toHaveBeenCalledTimes(calls)
   })
 
-  it.each(['hung response', 'http error', 'missing acknowledgement'] as const)(
-    'does not report shutdown when health has %s', async (scenario) => {
+  it.each([
+    ['hung response', 17_000],
+    ['http error', 2_000],
+  ] as const)(
+    'reports shutdown when health gives %s after the shutdown request', async (scenario, elapsed) => {
       vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
-        if (init?.method === 'POST') {
-          if (scenario === 'missing acknowledgement') return new Promise<Response>(() => {})
-          return reply({ ok: true })
-        }
+        if (init?.method === 'POST') return reply({ ok: true })
         if (scenario === 'hung response') return new Promise<Response>(() => {})
-        if (scenario === 'http error') return reply({}, 503)
-        throw new Error('connection refused')
+        return reply({}, 503)
       }))
       beginPower('shutdown')
-      await vi.advanceTimersByTimeAsync(SHUTDOWN_FLOW_WAIT_MS + 1)
-      expect(getRestartPhase()).toBe('error')
+      await vi.advanceTimersByTimeAsync(elapsed)
+      expect(getRestartPhase()).toBe('off')
     },
   )
+
+  it.each(['rejected', 'truncated', 'hung'] as const)(
+    'reports shutdown after the host stops answering when the POST acknowledgement is %s', async (ack) => {
+      let posted = false
+      vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          posted = true
+          if (ack === 'rejected') throw new TypeError('Failed to fetch')
+          if (ack === 'truncated') return new Response('', { status: 200 })
+          return new Promise<Response>(() => {})
+        }
+        if (!posted) return reply({ instanceId: 'old' })
+        throw new TypeError('Failed to fetch')
+      }))
+      beginPower('shutdown')
+      await vi.advanceTimersByTimeAsync(2_500)
+      expect(getRestartPhase()).toBe('off')
+    },
+  )
+
+  it('does not report off when the shutdown POST failed while the host keeps answering health', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') throw new TypeError('Failed to fetch')
+      return reply({ ok: true, instanceId: 'old' })
+    }))
+    beginPower('shutdown')
+    await vi.advanceTimersByTimeAsync(SHUTDOWN_FLOW_WAIT_MS + 1)
+    expect(getRestartPhase()).toBe('error')
+  })
 
   it('reports shutdown only after acknowledgement and repeated connection failures', async () => {
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
