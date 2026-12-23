@@ -223,10 +223,16 @@ export function beginPower(next: PowerAction): void {
 
   let accepted = false
   let restartId: string | null = null
+  let shutdownPosted = false
   const send = (): void => {
     void requestJson(endpoint, { method: 'POST', keepalive: true, signal: controller.signal }, timeout).then((response) => {
       if (!active()) return
       if (response.kind !== 'response') {
+        // Shutdown stops the very process answering this request. The ack can
+        // be lost while the host is already exiting; that is not evidence the
+        // request never arrived. Let the health poll decide (off if the host
+        // stops answering, timeout/error if it stays reachable).
+        if (next === 'shutdown') return
         // The request never reached the host, so nothing was committed and a retry is
         // safe. A timeout is NOT this case: there the host may already have acted.
         fail(tl('requestNotSent'), response.kind === 'unavailable')
@@ -240,6 +246,10 @@ export function beginPower(next: PowerAction): void {
         // restart is not a pure front-end action: retrying sends a second real request.
         const retryable = response.status >= 500 && reason !== 'desktop-unsupported'
         fail(describeFailure(response.body, response.status), retryable, reason)
+      } else if (next === 'shutdown' && response.ok) {
+        // 200 is the shutdown acknowledgement; a truncated or empty JSON body
+        // must not strand the page in "waiting" after the process has exited.
+        accepted = true
       } else if (body?.ok === true) {
         accepted = true
         restartId = typeof body.restartId === 'string' ? body.restartId : null
@@ -248,14 +258,23 @@ export function beginPower(next: PowerAction): void {
   }
 
   if (next === 'shutdown') {
+    shutdownPosted = true
     send()
     let downStreak = 0
     const poll = async (): Promise<void> => {
       const result = await requestJson('/api/dsh-power-button/health', { cache: 'no-store', signal: controller.signal })
       if (!active()) return
-      // A timeout or any HTTP response is not evidence that the Host is down.
-      downStreak = result.kind === 'unavailable' ? downStreak + 1 : 0
-      if (accepted && downStreak >= 3) {
+      // Only a real successful health answer proves the Host is still alive.
+      // Once the process exits, the browser can see a rejected fetch, a
+      // timeout, or a non-2xx/malformed response from a local relay; all of
+      // them are "not alive" for this liveness check.
+      const healthy = result.kind === 'response' && result.ok && objectValue(result.body)?.ok === true
+      downStreak = healthy ? 0 : downStreak + 1
+      // The process may exit before its POST acknowledgement reaches the
+      // browser. Once the shutdown request has been issued, repeated connection
+      // failures on the health endpoint are the completion signal; waiting for
+      // `accepted` here left the overlay spinning until the 40s timeout.
+      if (shutdownPosted && downStreak >= 3) {
         stop()
         stopCurrentOperation = undefined
         operationId += 1
