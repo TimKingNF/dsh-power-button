@@ -1,15 +1,15 @@
 /**
  * Sidebar footer power button + upward menu (重启 / 关机).
  *
- * The button geometry is a byte-for-byte replica of the adjacent Settings
- * trigger (ui-settings-general SettingsRoot.module.css .trigger): 34px compact
- * row, `calc(100% + 8px)` width with -4px side margins, 8px icon gap, 10px
- * left padding, 22px line-height, 16px icon, radius and theme-token hover.
- * Driven by DSH theme tokens — follows light/dark automatically. Clicking
- * opens an upward menu anchored above the button; picking an action starts
- * the full-screen restart/shutdown overlay.
+ * Compact 26px icon button matching the account-row action (the remote
+ * computer button): transparent, hover tint, secondary-label glyph. In the
+ * wide sidebar it is portalled to the end of the account row so it sits at
+ * the far right; in the rail (or when no account row exists) it stays a
+ * compact icon in the footer. Clicking opens an upward menu anchored above
+ * the button; picking an action starts the full-screen restart/shutdown overlay.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import { beginPower, getRestartPhase, onRestartChange, NS } from './index.ts'
@@ -19,6 +19,91 @@ import { motion, radius, shadow } from './theme.ts'
 export type RestartButtonProps = { wide: boolean } & PropsLocale<typeof NS>
 
 const MENU_W = 212
+const ACCOUNT_ROW_SELECTORS = ['[class*="settingsArea"] [class*="triggerRow"]', '[class*="settingsArea"] .bt-settings-row'] as const
+const ACCOUNT_ROW_RETRY_MS = 50
+const ACCOUNT_ROW_RETRIES = 40
+
+function isLaidOut(row: Element): boolean {
+  return typeof row.getClientRects !== 'function' || row.getClientRects().length > 0
+}
+
+/**
+ * Mount a host span at the end of the sidebar account row and return it.
+ * Mirrors ds-harness-remote's compact entry: the row is host-owned DOM, so it
+ * is discovered through stable class-name fragments and retried while the
+ * sidebar is still settling. Returns null when disabled or no row exists.
+ */
+function useAccountRowHost(enabled: boolean): HTMLElement | null {
+  const [host, setHost] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!enabled) {
+      setHost(null)
+      return
+    }
+    let disposed = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let attempt = 0
+    let span: HTMLElement | null = null
+    let attached = false
+    let watched: HTMLElement[] = []
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { sync() }) : undefined
+    const rows = (): HTMLElement[] =>
+      ACCOUNT_ROW_SELECTORS.flatMap(selector => Array.from(document.querySelectorAll<HTMLElement>(selector)))
+    function sync(): void {
+      if (disposed) return
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+      const current = rows()
+      if (resize !== undefined && (current.length !== watched.length || current.some((row, i) => row !== watched[i]))) {
+        resize.disconnect()
+        watched = current
+        for (const row of current) resize.observe(row)
+      }
+      const row = current.find(isLaidOut)
+      if (row === undefined) {
+        if (attached) {
+          span?.remove()
+          attached = false
+          setHost(null)
+        }
+        if (attempt < ACCOUNT_ROW_RETRIES) {
+          attempt += 1
+          timer = setTimeout(sync, ACCOUNT_ROW_RETRY_MS)
+        }
+        return
+      }
+      attempt = 0
+      if (span === null) {
+        span = document.createElement('span')
+        span.className = 'dsh-power-account-entry'
+      }
+      if (span.parentElement !== row || !span.isConnected) row.append(span)
+      if (!attached) {
+        attached = true
+        setHost(span)
+      }
+    }
+    const observer = new MutationObserver((records) => {
+      if (attached) {
+        if (!span?.isConnected) sync()
+        return
+      }
+      if (records.some(record => Array.from(record.addedNodes).some(node => node.nodeType === 1))) sync()
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    sync()
+    return () => {
+      disposed = true
+      if (timer !== undefined) clearTimeout(timer)
+      observer.disconnect()
+      resize?.disconnect()
+      span?.remove()
+    }
+  }, [enabled])
+  return enabled ? host : null
+}
 
 export function RestartButton(props: RestartButtonProps): JSX.Element {
   const { t } = props
@@ -33,6 +118,7 @@ export function RestartButton(props: RestartButtonProps): JSX.Element {
   // starts (and back once it settles).
   const phase = useSyncExternalStore(onRestartChange, getRestartPhase)
   const busy = phase !== 'idle' && phase !== 'error'
+  const accountHost = useAccountRowHost(props.wide)
 
   // Close on outside click or Escape; move focus into the menu on open and
   // back to the trigger on close (WAI-ARIA menu-button pattern).
@@ -98,62 +184,45 @@ export function RestartButton(props: RestartButtonProps): JSX.Element {
     }
   }
 
+  const button = (
+    <button
+      ref={btnRef}
+      type="button"
+      className="dsh-power-button dsh-power-icon-button"
+      onClick={() => { if (!busy) setOpen(o => !o) }}
+      aria-label={t('power')}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      disabled={busy}
+      title={busy ? t('powerBusy') : t('powerTitle')}
+    >
+      {/* power glyph, 16px like the settings gear; spinner while a flow runs */}
+      {busy ? (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flex: '0 0 auto', animation: 'dsh-power-btn-spin 0.9s linear infinite' }}>
+          <circle cx="12" cy="12" r="8" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeDasharray="34 16" />
+        </svg>
+      ) : (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flex: '0 0 auto' }}>
+          <path d="M12 3v8" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+          <path d="M7.5 5.6a8 8 0 1 0 9 0" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+        </svg>
+      )}
+    </button>
+  )
+
   return (
     <>
       <style>{powerKeyframes}</style>
-      <button
-        ref={btnRef}
-        type="button"
-        className="dsh-power-button"
-        onClick={() => { if (!busy) setOpen(o => !o) }}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        disabled={busy}
-        title={busy ? t('powerBusy') : t('powerTitle')}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          width: 'calc(100% + 8px)',
-          minWidth: 0,
-          height: 34,
-          margin: '4px -4px 4px',
-          boxSizing: 'border-box',
-          padding: '6px 2px 6px 10px',
-          flex: 'none',
-          border: 'none',
-          borderRadius: radius.surface,
-          background: open ? 'var(--dsw-alias-bg-layer-2, rgba(255,255,255,0.06))' : 'transparent',
-          // Pressed state: a hairline highlight edge + faint inner shadow reads
-          // as physically "pushed" when the menu is open, not just dimmed.
-          boxShadow: open ? 'inset 0 1px 0 rgba(255,255,255,0.07), inset 0 0 0 1px rgba(255,255,255,0.05)' : undefined,
-          color: 'var(--dsw-alias-label-primary, #f2f6fc)',
-          font: 'inherit',
-          fontSize: 14,
-          lineHeight: '22px',
-          cursor: busy ? 'default' : 'pointer',
-          opacity: busy ? 0.6 : 1,
-          textAlign: 'left',
-          overflow: 'hidden',
-          transition: `background ${motion.fast} ${motion.ease}, box-shadow ${motion.fast} ${motion.ease}, opacity ${motion.fast} ${motion.ease}`,
-        }}
-        onMouseEnter={(e) => { if (!busy) (e.currentTarget as HTMLButtonElement).style.background = 'var(--dsw-alias-interactive-bg-hover, rgba(255,255,255,0.06))' }}
-        onMouseLeave={(e) => { if (!open) (e.currentTarget as HTMLButtonElement).style.background = 'transparent' }}
-      >
-        {/* power glyph, 16px like the settings gear; spinner while a flow runs */}
-        {busy ? (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flex: '0 0 auto', animation: 'dsh-power-btn-spin 0.9s linear infinite' }}>
-            <circle cx="12" cy="12" r="8" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeDasharray="34 16" />
-          </svg>
-        ) : (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flex: '0 0 auto' }}>
-            <path d="M12 3v8" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-            <path d="M7.5 5.6a8 8 0 1 0 9 0" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-          </svg>
-        )}
-        {props.wide && <span>{t('power')}</span>}
-      </button>
-
+      {accountHost !== null
+        ? createPortal(button, accountHost)
+        : (
+            <span
+              className="dsh-power-entry"
+              style={{ display: 'inline-flex', alignItems: 'center', marginLeft: props.wide ? 'auto' : undefined }}
+            >
+              {button}
+            </span>
+          )}
       {open ? (
         <div
           ref={menuRef}
@@ -278,6 +347,45 @@ function MenuItem({ label, title, hint, danger, onClick, glyph }: {
 
 /** Plugin-owned keyframes (self-contained; namespaced to avoid collisions). */
 export const powerKeyframes = `
+  .dsh-power-account-entry {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    order: 1;
+  }
+  .dsh-power-icon-button {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary, rgba(242, 246, 252, 0.65));
+    font: inherit;
+    cursor: pointer;
+    opacity: 1;
+    transition: background ${motion.fast} ${motion.ease}, color ${motion.fast} ${motion.ease}, opacity ${motion.fast} ${motion.ease};
+  }
+  .dsh-power-icon-button:hover:not(:disabled),
+  .dsh-power-icon-button[aria-expanded="true"] {
+    background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.06));
+    color: var(--dsw-alias-label-primary, #f2f6fc);
+  }
+  .dsh-power-icon-button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .dsh-power-icon-button:focus-visible {
+    outline: 2px solid var(--dsw-alias-brand-primary, #4d6bfe);
+    outline-offset: 0;
+  }
   @keyframes dsh-power-menu-in {
     from { opacity: 0; transform: translateY(4px); }
     to   { opacity: 1; transform: translateY(0); }
@@ -286,4 +394,3 @@ export const powerKeyframes = `
     to { transform: rotate(360deg); }
   }
 `
-
