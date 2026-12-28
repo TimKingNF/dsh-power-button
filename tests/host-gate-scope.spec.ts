@@ -75,7 +75,13 @@ function mount() {
 describe('host admission gate scope', () => {
   it('calls admit from a scope that injected connection.authentication', async () => {
     const { admit, injected, noticeShown } = mount()
-    expect(injected).toEqual([['connection', 'connection.authentication']])
+    // DSH 0.4 names the associated service `connection:authentication`; the
+    // 0.3 line only knows the dotted spelling. Both scopes are declared, and
+    // whichever the host resolves supplies the same guarded context.
+    expect(injected).toEqual([
+      ['connection', 'connection:authentication'],
+      ['connection', 'connection.authentication'],
+    ])
 
     const { status, request } = await noticeShown()
     expect(status).toBe(200)

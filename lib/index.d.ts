@@ -1,7 +1,7 @@
 import z from "@deepseek-ai/schemastery";
 import { ContextFormed } from "@deepseek-ai/dsh-llm";
 //#region src/index.d.ts
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /** Restart lifecycle notices this plugin queues for the originating session. */
     'dsh-power-button': {

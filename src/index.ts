@@ -59,9 +59,14 @@ import os from 'node:os'
 import path from 'node:path'
 import z from '@deepseek-ai/schemastery'
 import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import { RESTART_READY_WAIT_MS, SHUTDOWN_CONFIRM_REQUEST } from './protocol.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+// DSH 0.4 moved the extensible LLM maps to the `/types` entry; the root
+// declaration is no longer merged there and can be dropped silently when both
+// spellings meet. Older DSH lines already export this entry too, so one
+// declaration covers both without a version check.
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /** Restart lifecycle notices this plugin queues for the originating session. */
     'dsh-power-button': { kind: 'dsh-power-button' } & ContextFormed
@@ -2319,12 +2324,18 @@ export function apply(ctx: any, config: Config) {
   // caller never injected the registry, so call `admit` from a scope that did.
   // The scope stays cold on hosts before `admit` existed: those keep using the
   // legacy `requestRejection` path through `ctx` below.
+  //
+  // DSH 0.4 (Cordis 4.3) keys associated services with `:` and normalizes the
+  // legacy `.` spelling. Hosts on the 0.3 line only resolve the `.` spelling,
+  // so declare both and keep whichever scope the running host activates.
   let gateCtx: any
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['connection', 'connection.authentication'], (loginCtx: any) => {
+    const holdGate = (loginCtx: any) => {
       gateCtx = loginCtx
       return () => { if (gateCtx === loginCtx) gateCtx = undefined }
-    })
+    }
+    ctx.inject(['connection', 'connection:authentication'], holdGate)
+    ctx.inject(['connection', 'connection.authentication'], holdGate)
   }
 
   ctx.effect(() => ctx.webServer.register({
