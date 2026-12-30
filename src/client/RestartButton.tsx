@@ -1,12 +1,13 @@
 /**
  * Sidebar footer power button + upward menu (重启 / 关机).
  *
- * Compact 26px icon button matching the account-row action (the remote
- * computer button): transparent, hover tint, secondary-label glyph. In the
- * wide sidebar it is portalled to the end of the account row so it sits at
- * the far right; in the rail (or when no account row exists) it stays a
- * compact icon in the footer. Clicking opens an upward menu anchored above
- * the button; picking an action starts the full-screen restart/shutdown overlay.
+ * Icon button matching the account-row action (the remote computer button):
+ * transparent, hover tint, secondary-label glyph. In the wide sidebar it is
+ * portalled to the end of the account row so it sits at the far right, where
+ * it takes the same 42px box, 12px radius and 24px glyph as the remote entry
+ * beside it; in the rail (or when no account row exists) it stays a compact
+ * 26px icon in the footer. Clicking opens an upward menu anchored above the
+ * button; picking an action starts the full-screen restart/shutdown overlay.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
@@ -196,13 +197,13 @@ export function RestartButton(props: RestartButtonProps): JSX.Element {
       disabled={busy}
       title={busy ? t('powerBusy') : t('powerTitle')}
     >
-      {/* power glyph, 16px like the settings gear; spinner while a flow runs */}
+      {/* power glyph sized by CSS: 16px in the footer, 24px in the account row */}
       {busy ? (
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flex: '0 0 auto', animation: 'dsh-power-btn-spin 0.9s linear infinite' }}>
+        <svg className="dsh-power-glyph" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flex: '0 0 auto', animation: 'dsh-power-btn-spin 0.9s linear infinite' }}>
           <circle cx="12" cy="12" r="8" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeDasharray="34 16" />
         </svg>
       ) : (
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flex: '0 0 auto' }}>
+        <svg className="dsh-power-glyph" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ flex: '0 0 auto' }}>
           <path d="M12 3v8" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
           <path d="M7.5 5.6a8 8 0 1 0 9 0" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
         </svg>
@@ -385,6 +386,21 @@ export const powerKeyframes = `
   .dsh-power-icon-button:focus-visible {
     outline: 2px solid var(--dsw-alias-brand-primary, #4d6bfe);
     outline-offset: 0;
+  }
+  /* Account-row entry: match the remote computer button beside it
+     (ds-harness-remote: 42px box, 12px radius, 24px glyph at 1.5px stroke). */
+  .dsh-power-account-entry .dsh-power-icon-button {
+    width: 42px;
+    height: 42px;
+    min-width: 42px;
+    border-radius: var(--dsw-radius-md, 12px);
+  }
+  .dsh-power-account-entry .dsh-power-glyph {
+    width: 24px;
+    height: 24px;
+  }
+  .dsh-power-account-entry .dsh-power-glyph :where(path, circle) {
+    stroke-width: 1.8;
   }
   @keyframes dsh-power-menu-in {
     from { opacity: 0; transform: translateY(4px); }
